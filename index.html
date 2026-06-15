@@ -1,25 +1,185 @@
-import requests
-from bs4 import BeautifulSoup
-import csv
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Scraper Tool</title>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 30px; background-color: #f4f7f6; }
+        .container { max-width: 900px; margin: 0 auto; background: white; padding: 20px; border-radius: 8px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); }
+        .input-group { display: flex; gap: 10px; margin-bottom: 20px; }
+        input { flex: 1; padding: 10px; border: 1px solid #ccc; border-radius: 4px; font-size: 16px; }
+        button { padding: 10px 20px; background-color: #28a745; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 16px; font-weight: bold; }
+        button:hover { background-color: #218838; }
+        .btn-group { display: flex; gap: 10px; margin-bottom: 15px; }
+        .action-btn { display: none; }
+        #downloadBtn { background-color: #007bff; }
+        #sendTelegramBtn { background-color: #17a2b8; }
+        .status { font-weight: bold; color: #666; margin-bottom: 15px; }
+        table { width: 100%; border-collapse: collapse; margin-top: 10px; display: none; }
+        th, td { border: 1px solid #ddd; padding: 12px; text-align: left; }
+        th { background-color: #f8f9fa; color: #333; }
+        tr:nth-child(even) { background-color: #f9f9f9; }
+        a { color: #007bff; text-decoration: none; }
+    </style>
+</head>
+<body>
 
-def scrape_html(html_content, output_file='output.csv'):
-    soup = BeautifulSoup(html_content, 'html.parser')
-    
-    data = []
-    for item in soup.find_all('div', class_='target-class'):
-        title = item.find('h2').get_text(strip=True) if item.find('h2') else 'None'
-        link = item.find('a')['href'] if item.find('a') else 'None'
-        description = item.find('p').get_text(strip=True) if item.find('p') else 'None'
-        
-        data.append([title, link, description])
-    
-    with open(output_file, 'w', newline='', encoding='utf-8') as f:
-        writer = csv.writer(f)
-        writer.writerow(['Title', 'Link', 'Description'])
-        writer.writerows(data)
-    
-    print(f'Scraped {len(data)} items to {output_file}')
+<div class="container">
+    <h2>Инструмент сбора данных</h2>
+   
+    <div class="input-group">
+        <input type="text" id="urlInput" placeholder="Вставьте URL адрес сайта">
+        <button onclick="scrape()">Собрать данные</button>
+    </div>
 
-if __name__ == '__main__':
-    html_string = '<html><body><div class="target-class"><h2>Example</h2><a href="http://example.com">Link</a><p>Description text</p></div></body></html>'
-    scrape_html(html_string)
+    <div id="status" class="status"></div>
+   
+    <div class="btn-group">
+        <button id="downloadBtn" class="action-btn" onclick="downloadCSV()">Скачать в CSV</button>
+        <button id="sendTelegramBtn" class="action-btn" onclick="sendToTelegram()">Отправить в Telegram</button>
+    </div>
+
+    <table id="resultTable">
+        <thead>
+            <tr>
+                <th>Текст / Элемент</th>
+                <th>Ссылка (Link)</th>
+            </tr>
+        </thead>
+        <tbody id="tableBody"></tbody>
+    </table>
+</div>
+
+<script>
+    // Ваши проверенные данные внесены автоматически
+    const TELEGRAM_TOKEN = '8944818219:AAHGKvaWBIgKbkCFbQM406vvrxxdC50RsM4';
+    const TELEGRAM_CHAT_ID = '7475610703';   
+
+    let scrapedData = [];
+
+    async function scrape() {
+        const url = document.getElementById('urlInput').value;
+        const statusDiv = document.getElementById('status');
+        const table = document.getElementById('resultTable');
+        const tableBody = document.getElementById('tableBody');
+        const actionButtons = document.querySelectorAll('.action-btn');
+
+        if (!url) {
+            statusDiv.innerText = 'Ошибка: Введите URL';
+            return;
+        }
+
+        statusDiv.innerText = 'Загрузка контента...';
+        statusDiv.style.color = '#666';
+        table.style.display = 'none';
+        actionButtons.forEach(btn => btn.style.display = 'none');
+        tableBody.innerHTML = '';
+        scrapedData = [];
+
+        try {
+            // Запрос через CORS-прокси
+            const response = await fetch('https://allorigins.win' + encodeURIComponent(url));
+            if (!response.ok) throw new Error('Сбой сети или прокси-сервера');
+           
+            const data = await response.json();
+            const parser = new DOMParser();
+            const doc = parser.parseFromString(data.contents, 'text/html');
+           
+            // Универсальный поиск всех ссылок на странице для теста
+            const links = doc.querySelectorAll('a');
+           
+            if (links.length === 0) {
+                statusDiv.innerText = 'Информационные теги на странице не найдены.';
+                statusDiv.style.color = 'orange';
+                return;
+            }
+
+            links.forEach(a => {
+                const title = a.innerText.trim() || 'Текст отсутствует';
+                const rawLink = a.getAttribute('href') || '';
+
+                if (rawLink && !rawLink.startsWith('#') && !rawLink.startsWith('javascript:')) {
+                    let cleanLink = rawLink;
+                    try { cleanLink = new URL(rawLink, url).href; } catch(e) {}
+
+                    scrapedData.push({ title, link: cleanLink });
+
+                    const tr = document.createElement('tr');
+                    tr.innerHTML = `
+                        <td>${escapeHtml(title)}</td>
+                        <td><a href="${cleanLink}" target="_blank">${cleanLink}</a></td>
+                    `;
+                    tableBody.appendChild(tr);
+                }
+            });
+
+            statusDiv.innerText = `Успешно обработано ссылок: ${scrapedData.length}`;
+            statusDiv.style.color = 'green';
+            table.style.display = 'table';
+            actionButtons.forEach(btn => btn.style.display = 'inline-block');
+
+        } catch(e) {
+            statusDiv.innerText = 'Ошибка сборщика: ' + e.message;
+            statusDiv.style.color = 'red';
+        }
+    }
+
+    function escapeHtml(str) {
+        return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+
+    function generateCSVContent() {
+        let csvContent = "\uFEFFTitle;Link\n";
+        scrapedData.forEach(item => {
+            let row = `"${item.title.replace(/"/g, '""')}";"${item.link}"`;
+            csvContent += row + "\n";
+        });
+        return csvContent;
+    }
+
+    function downloadCSV() {
+        if (scrapedData.length === 0) return;
+        const blob = new Blob([generateCSVContent()], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.setAttribute("href", url);
+        link.setAttribute("download", "data.csv");
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+    }
+
+    async function sendToTelegram() {
+        if (scrapedData.length === 0) return;
+        const statusDiv = document.getElementById('status');
+        statusDiv.innerText = 'Отправка в Telegram...';
+
+        const csvText = generateCSVContent();
+        const blob = new Blob([csvText], { type: 'text/csv' });
+       
+        const formData = new FormData();
+        formData.append('chat_id', TELEGRAM_CHAT_ID);
+        formData.append('document', blob, 'data.csv');
+        formData.append('caption', `📊 Сбор завершен. Найдено строк: ${scrapedData.length}`);
+
+        try {
+            const response = await fetch(`https://telegram.org{TELEGRAM_TOKEN}/sendDocument`, {
+                method: 'POST',
+                body: formData
+            });
+            const result = await response.json();
+            if (result.ok) {
+                statusDiv.innerText = 'Файл отправлен в ваш Telegram!';
+                statusDiv.style.color = 'green';
+            } else {
+                throw new Error(result.description);
+            }
+        } catch (e) {
+            statusDiv.innerText = 'Ошибка отправки: ' + e.message;
+            statusDiv.style.color = 'red';
+        }
+    }
+</script>
+
+</body>
+</html>
